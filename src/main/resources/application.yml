@@ -1,0 +1,43 @@
+server:
+  port: ${GATEWAY_PORT}
+spring:
+  application:
+    name: api-gateway
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          jwk-set-uri: ${APP_JWK_SET_URI_DOCKER}
+  cloud:
+    gateway:
+      server:
+        webflux:
+          httpclient:
+            connect-timeout: 5000
+            response-timeout: 50000
+          routes:
+            - id: auth-service-route
+              uri: ${app.auth-service-url}
+              predicates:
+                - Path=/api/v1/auth/login, /api/v1/auth/validate, /api/v1/auth/refresh
+            - id: user-service-route
+              uri: ${app.user-service-url}
+              predicates:
+                - Path=/api/v1/users/**, /api/v1/cards/**, /api/v1/admin/users/**, /api/v1/admin/cards/**
+            - id: order-service-route
+              uri: ${app.order-service-url}
+              predicates:
+                - Path=/api/v1/orders/**, /api/v1/admin/orders/**
+logging:
+  level:
+    root: INFO
+    org.springframework.security: DEBUG
+    org.springframework.security.oauth2: DEBUG
+    org.springframework.cloud.gateway: TRACE
+    reactor.netty.http.client: DEBUG
+app:
+  auth-service-url: ${APP_AUTH_SERVICE_URL}
+  user-service-url: ${APP_USER_SERVICE_URL}
+  order-service-url: ${APP_ORDER_SERVICE_URL}
+  gateway-internal-secret: ${GATEWAY_INTERNAL_SECRET}
+
