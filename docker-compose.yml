@@ -1,0 +1,193 @@
+services:
+
+  keycloak-postgres:
+    container_name: keycloak_postgres
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: ${AUTH_DB_NAME}
+      POSTGRES_USER: ${AUTH_DB_ROOT_USER}
+      POSTGRES_PASSWORD: ${AUTH_DB_ROOT_PASSWORD}
+      AUTH_DB_USER: ${AUTH_DB_USERNAME}
+      AUTH_DB_PASSWORD: ${AUTH_DB_PASSWORD}
+      AUTH_DB_SCHEMA: ${AUTH_DB_SCHEMA}
+    volumes:
+      - ../auth-service/docker-init/init-keycloak-user.sh:/docker-entrypoint-initdb.d/init-keycloak-user.sh
+      - keycloak_pg_data:/var/lib/postgresql
+    healthcheck:
+      test: [ "CMD", "pg_isready", "-U", "${AUTH_DB_ROOT_USER}", "-d", "${AUTH_DB_NAME}" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    command: [ "postgres", "-c", "max_connections=15", "-c", "shared_buffers=16MB", "-c", "work_mem=1MB" ]
+    mem_limit: 120m
+
+  user-postgres:
+    container_name: user-postgres
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: ${USER_DB_NAME}
+      POSTGRES_USER: ${USER_DB_ROOT_USER}
+      POSTGRES_PASSWORD: ${USER_DB_ROOT_PASSWORD}
+      USER_DB_USER: ${USER_DB_USERNAME}
+      USER_DB_PASSWORD: ${USER_DB_PASSWORD}
+      USER_DB_SCHEMA: ${USER_DB_SCHEMA}
+    volumes:
+      - ../user-service/docker-init/init-app-user.sh:/docker-entrypoint-initdb.d/init-app-user.sh
+      - user_pg_data:/var/lib/postgresql
+    healthcheck:
+      test: [ "CMD", "pg_isready", "-U", "${USER_DB_ROOT_USER}", "-d", "${USER_DB_NAME}" ]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    command: [ "postgres", "-c", "max_connections=15", "-c", "shared_buffers=16MB", "-c", "work_mem=1MB" ]
+    mem_limit: 120m
+
+  order-postgres:
+    image: postgres:18-alpine
+    container_name: order-postgres
+    environment:
+      POSTGRES_DB: ${ORDER_DB_NAME}
+      POSTGRES_USER: ${ORDER_DB_ROOT_USER}
+      POSTGRES_PASSWORD: ${ORDER_DB_ROOT_PASSWORD}
+      ORDER_DB_USER: ${ORDER_DB_USERNAME}
+      ORDER_DB_PASSWORD: ${ORDER_DB_PASSWORD}
+      ORDER_DB_SCHEMA: ${ORDER_DB_SCHEMA}
+    volumes:
+      - ../order-service/docker-init/init-order-user.sh:/docker-entrypoint-initdb.d/init-order-user.sh
+      - order_pg_data:/var/lib/postgresql
+    healthcheck:
+      test: [ "CMD", "pg_isready", "-U", "${ORDER_DB_ROOT_USER}", "-d", "${ORDER_DB_NAME}" ]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    command: [ "postgres", "-c", "max_connections=15", "-c", "shared_buffers=16MB", "-c", "work_mem=1MB" ]
+    mem_limit: 120m
+
+  redis:
+    image: redis:7.4-alpine
+    container_name: redis
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.6
+    container_name: keycloak
+    command: start-dev --import-realm
+    env_file:
+      - '.env'
+    environment:
+      KC_HTTP_PORT: ${KC_HTTP_PORT}
+      KC_DB: ${KC_DB}
+      KC_DB_URL: ${AUTH_DB_URL}
+      KC_DB_USERNAME: ${AUTH_DB_USERNAME}
+      KC_DB_PASSWORD: ${AUTH_DB_PASSWORD}
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KC_ADMIN_USER}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_ADMIN_PASSWORD}
+      KC_DB_POOL_INITIAL_SIZE: ${KC_DB_POOL_INITIAL_SIZE}
+      KC_DB_POOL_MIN_SIZE: ${KC_DB_POOL_MIN_SIZE}
+      KC_DB_POOL_MAX_SIZE: ${KC_DB_POOL_MAX_SIZE}
+      KC_TRANSACTION_XA_ENABLED: ${KC_TRANSACTION_XA_ENABLED}
+      KC_HOSTNAME_STRICT: ${KC_HOSTNAME_STRICT}
+      KC_FEATURES: ${KC_FEATURES}
+      KC_LOG_LEVEL: "INFO,org.keycloak.services:DEBUG,org.keycloak.models.jpa:DEBUG,org.keycloak.keys:DEBUG"
+      JAVA_OPTS_APPEND: "-Xms128m -Xmx450m -Dkeycloak.migration.replace-placeholders=true"
+    ports:
+      - "${KC_EXTERNAL_PORT}:${KC_HTTP_PORT}"
+    volumes:
+      - ../auth-service/keycloak/realm-export.json:/opt/keycloak/data/import/realm-export.json:ro
+    depends_on:
+      keycloak-postgres:
+        condition: service_healthy
+    mem_limit: 550m
+
+  auth-service:
+    container_name: auth-service
+    build:
+      context: ../auth-service
+      dockerfile: Dockerfile
+    env_file:
+      - '.env'
+    environment:
+      SERVER_PORT: ${AUTH_SERVICE_PORT}
+      GRPC_SERVER_PORT: ${AUTH_GRPC_SERVER_PORT}
+      APP_INTERNAL_SECRET: ${APP_INTERNAL_SECRET}
+      JAVA_TOOL_OPTIONS: -Xms32m -Xmx160m
+    depends_on:
+      keycloak:
+        condition: service_started
+    mem_limit: 240m
+
+  user-service:
+    container_name: user-service
+    build:
+      context: ../user-service
+      dockerfile: Dockerfile
+    env_file:
+      - '.env'
+    environment:
+      SERVER_PORT: ${USER_SERVICE_PORT}
+      GRPC_SERVER_PORT: ${USER_GRPC_SERVER_PORT}
+      SPRING_PROFILES_ACTIVE: docker
+      SPRING_DATA_REDIS_HOST: ${REDIS_HOST_DOCKER}
+      SPRING_DATA_REDIS_PORT: ${REDIS_PORT}
+      DB_QUERY_LOGGING_ENABLED: ${DB_QUERY_LOGGING_ENABLED}
+      DB_SLOW_QUERY_LOGGING_ENABLED: ${DB_SLOW_QUERY_LOGGING_ENABLED}
+      LOG_LEVEL_APP: ${LOG_LEVEL_APP}
+      LOG_LEVEL_HIBERNATE: ${LOG_LEVEL_HIBERNATE}
+      LOG_LEVEL_LOGBOOK: ${LOG_LEVEL_LOGBOOK}
+      APP_AUDIT_ENABLED: ${APP_AUDIT_ENABLED}
+      APP_INTERNAL_SECRET: ${APP_INTERNAL_SECRET}
+      JAVA_TOOL_OPTIONS: -Xms32m -Xmx160m
+    depends_on:
+      user-postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      auth-service:
+        condition: service_started
+    mem_limit: 240m
+
+  order-service:
+    container_name: order-service
+    build:
+      context: ../order-service
+      dockerfile: Dockerfile
+    env_file:
+      - '.env'
+    environment:
+      SERVER_PORT: ${ORDER_SERVICE_PORT}
+      SPRING_PROFILES_ACTIVE: docker
+      JAVA_TOOL_OPTIONS: -Xms32m -Xmx160m
+    depends_on:
+      order-postgres:
+        condition: service_healthy
+    mem_limit: 240m
+
+  api-gateway:
+    container_name: api-gateway
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "${GATEWAY_PORT}:8081"
+    environment:
+      SERVER_PORT: ${GATEWAY_PORT}
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWK_SET_URI: ${APP_JWK_SET_URI_DOCKER}
+      JAVA_TOOL_OPTIONS: -Xms32m -Xmx160m
+    env_file:
+      - '.env'
+    depends_on:
+      auth-service:
+        condition: service_started
+      user-service:
+        condition: service_started
+      order-service:
+        condition: service_started
+    mem_limit: 240m
+
+networks:
+  default:
+    name: innowise-network
+
+volumes:
+  keycloak_pg_data:
+  user_pg_data:
+  order_pg_data:
